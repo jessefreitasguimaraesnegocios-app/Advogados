@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Fields: uid, email, displayName, role, createdAt
+    //
+    // Collection: clients
+    // Fields: name, email, phone, address, createdAt, createdBy
+    //
+    // Collection: cases
+    // Fields: caseNumber, title, description, status, clientId, court, dataJudInfo, createdAt, updatedAt, createdBy
+    //
+    // Collection: tasks
+    // Fields: title, description, dueDate, status, caseId, assignedTo, createdAt
+    //
+    // Collection: timeEntries
+    // Fields: caseId, userId, durationMinutes, description, date, isBilled, hourlyRate
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "jessefreitasguimaraes.negocios@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role']) &&
+             data.uid is string &&
+             data.email is string &&
+             data.role in ['admin', 'lawyer', 'staff'];
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['name', 'createdBy']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 200;
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll(['title', 'clientId', 'createdBy']) &&
+             data.title is string && data.title.size() > 0 && data.title.size() < 500;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'dueDate', 'status', 'caseId']) &&
+             data.title is string && data.status in ['todo', 'in-progress', 'completed'];
+    }
+
+    function isValidTimeEntry(data) {
+      return data.keys().hasAll(['caseId', 'userId', 'durationMinutes', 'date']) &&
+             data.durationMinutes is number && data.durationMinutes > 0;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data);
+    }
+
+    match /clients/{clientId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidClient(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAuthenticated() && isValidClient(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /cases/{caseId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidCase(request.resource.data) && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isAuthenticated() && isValidCase(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidTask(request.resource.data);
+      allow update: if isAuthenticated() && isValidTask(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    match /timeEntries/{entryId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidTimeEntry(request.resource.data) && request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && isValidTimeEntry(request.resource.data);
+      allow delete: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+    }
+  }
+}

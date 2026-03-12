@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "User": {
+      "title": "Perfil do Usuário",
+      "description": "Informações sobre o advogado ou membro da equipe.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "lawyer", "staff"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role"]
+    },
+    "Client": {
+      "title": "Cliente",
+      "description": "Informações sobre um cliente jurídico.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["name", "createdBy"]
+    },
+    "Case": {
+      "title": "Processo Jurídico",
+      "description": "Detalhes de um processo, incluindo informações do DataJud.",
+      "type": "object",
+      "properties": {
+        "caseNumber": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "closed", "pending"] },
+        "clientId": { "type": "string" },
+        "court": { "type": "string" },
+        "dataJudInfo": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["title", "clientId", "createdBy"]
+    },
+    "Task": {
+      "title": "Tarefa",
+      "description": "Uma tarefa ou prazo associado a um processo.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "dueDate": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["todo", "in-progress", "completed"] },
+        "caseId": { "type": "string" },
+        "assignedTo": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "dueDate", "status", "caseId"]
+    },
+    "TimeEntry": {
+      "title": "Lançamento de Horas",
+      "description": "Tempo faturável registrado para um processo.",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string" },
+        "userId": { "type": "string" },
+        "durationMinutes": { "type": "number" },
+        "description": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" },
+        "isBilled": { "type": "boolean" },
+        "hourlyRate": { "type": "number" }
+      },
+      "required": ["caseId", "userId", "durationMinutes", "date"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Documentos de perfil de usuário."
+    },
+    "/clients/{clientId}": {
+      "schema": "Client",
+      "description": "Documentos de clientes."
+    },
+    "/cases/{caseId}": {
+      "schema": "Case",
+      "description": "Documentos de processos jurídicos."
+    },
+    "/tasks/{taskId}": {
+      "schema": "Task",
+      "description": "Documentos de tarefas e prazos."
+    },
+    "/timeEntries/{entryId}": {
+      "schema": "TimeEntry",
+      "description": "Lançamentos de horas faturáveis."
+    }
+  }
+}

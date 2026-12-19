@@ -23,7 +23,14 @@ export function registerQueries(app: Express) {
   let start = Date.now(), count = 0;
   app.use('/api', (req,res,next)=>{
     res.set('Cache-Control','no-store');
-    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host||'') || !req.is('application/json') || (req.headers.origin && req.headers.origin !== 'http://'+req.headers.host)) {
+    const host = req.headers.host || '';
+    const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+    const deployed = process.env.VERCEL === '1' && [
+      'advogados-beta.vercel.app', process.env.VERCEL_URL,
+      process.env.VERCEL_PROJECT_PRODUCTION_URL, process.env.VERCEL_BRANCH_URL
+    ].includes(host);
+    const origin = (local ? 'http://' : 'https://') + host;
+    if ((!local && !deployed) || !req.is('application/json') || (req.headers.origin && req.headers.origin !== origin)) {
       res.sendStatus(403); return;
     }
     if (Date.now()-start>60000) {start=Date.now(); count=0;}

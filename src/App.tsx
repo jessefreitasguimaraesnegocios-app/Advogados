@@ -1,3 +1,6 @@
+import { Office } from './components/Office';
+import { PublicQueries } from './components/PublicQueries';
+import { Consultas } from './components/Consultas';
 import React, { useState, useEffect } from 'react';
 import { 
   onAuthStateChanged, 
@@ -13,8 +16,8 @@ import {
   doc, 
   getDoc, 
   setDoc,
+  updateDoc,
   where,
-  orderBy
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { UserProfile, Case, Client, Task, TimeEntry } from './types';
@@ -23,8 +26,8 @@ import { NewCaseModal } from './components/NewCaseModal';
 import { NewClientModal } from './components/NewClientModal';
 import { NewTaskModal } from './components/NewTaskModal';
 import { NewTimeEntryModal } from './components/NewTimeEntryModal';
-import { generateLegalDocument } from './services/docGen';
-import Markdown from 'react-markdown';
+import { generateLegalDocument, draft, documentTypes } from './services/docGen';
+
 import { 
   LayoutDashboard, 
   Briefcase, 
@@ -49,10 +52,11 @@ import {
   X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { format } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
+import { format, parseISO } from 'date-fns';
 
 // Views
-type View = 'dashboard' | 'cases' | 'clients' | 'tasks' | 'billing' | 'analytics' | 'case-detail';
+type View = 'consultas' | 'dashboard' | 'cases' | 'clients' | 'tasks' | 'billing' | 'analytics' | 'case-detail';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -61,6 +65,8 @@ export default function App() {
   const [currentView, setCurrentView] = useState<View>('dashboard');
   const [selectedCaseId, setSelectedCaseId] = useState<string | null>(null);
 
+  const [term, setTerm] = useState('');
+  const [publicMode,setPublicMode] = useState(false);
   // Modals
   const [isCaseModalOpen, setIsCaseModalOpen] = useState(false);
   const [isClientModalOpen, setIsClientModalOpen] = useState(false);
@@ -78,6 +84,8 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      setCases([]); setClients([]); setTasks([]); setTimeEntries([]);
+      setTerm(''); setCurrentView('dashboard');
       setUser(firebaseUser);
       if (firebaseUser) {
         // Fetch or create profile
@@ -110,25 +118,25 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
 
-    const casesQuery = query(collection(db, 'cases'), orderBy('updatedAt', 'desc'));
-    const clientsQuery = query(collection(db, 'clients'), orderBy('name', 'asc'));
-    const tasksQuery = query(collection(db, 'tasks'), orderBy('dueDate', 'asc'));
-    const timeEntriesQuery = query(collection(db, 'timeEntries'), orderBy('date', 'desc'));
+    const casesQuery = query(collection(db, 'cases'), where('createdBy', '==', user.uid));
+    const clientsQuery = query(collection(db, 'clients'), where('createdBy', '==', user.uid));
+    const tasksQuery = query(collection(db, 'tasks'), where('createdBy', '==', user.uid));
+    const timeEntriesQuery = query(collection(db, 'timeEntries'), where('userId', '==', user.uid));
 
     const unsubCases = onSnapshot(casesQuery, (snap) => {
-      setCases(snap.docs.map(d => ({ id: d.id, ...d.data() } as Case)));
+      setCases(snap.docs.map(d => ({ id: d.id, ...d.data() } as Case)).sort((a,b) => String(b.updatedAt).localeCompare(String(a.updatedAt), 'pt-BR')));
     });
 
     const unsubClients = onSnapshot(clientsQuery, (snap) => {
-      setClients(snap.docs.map(d => ({ id: d.id, ...d.data() } as Client)));
+      setClients(snap.docs.map(d => ({ id: d.id, ...d.data() } as Client)).sort((a,b) => String(a.name).localeCompare(String(b.name), 'pt-BR')));
     });
 
     const unsubTasks = onSnapshot(tasksQuery, (snap) => {
-      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)));
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)).sort((a,b) => String(a.dueDate).localeCompare(String(b.dueDate), 'pt-BR')));
     });
 
     const unsubTimeEntries = onSnapshot(timeEntriesQuery, (snap) => {
-      setTimeEntries(snap.docs.map(d => ({ id: d.id, ...d.data() } as TimeEntry)));
+      setTimeEntries(snap.docs.map(d => ({ id: d.id, ...d.data() } as TimeEntry)).sort((a,b) => String(b.date).localeCompare(String(a.date), 'pt-BR')));
     });
 
     return () => {
@@ -170,6 +178,11 @@ export default function App() {
     );
   }
 
+  if (!user && publicMode) return <main className="mx-auto max-w-4xl px-5 py-10 space-y-6">
+    <button onClick={()=>setPublicMode(false)}>← Voltar ao login</button>
+    <h1 className="font-serif text-4xl">Consultas públicas</h1>
+    <PublicQueries />
+  </main>;
   if (!user) {
     return (
       <div className="min-h-screen bg-[#F5F5F0] flex flex-col items-center justify-center p-4">
@@ -192,9 +205,7 @@ export default function App() {
             <img src="https://www.google.com/favicon.ico" className="w-5 h-5 bg-white rounded-full p-0.5" alt="Google" />
             Continuar com Google
           </button>
-          <p className="mt-8 text-xs text-gray-400 uppercase tracking-widest font-medium">
-            Seguro & Compatível
-          </p>
+          <button className="mt-7 text-indigo-700 font-medium" onClick={()=>setPublicMode(true)}>Consultas públicas</button>
         </motion.div>
       </div>
     );
@@ -212,7 +223,7 @@ export default function App() {
             <span className="text-xl font-serif font-medium text-gray-900">LexisFlow</span>
           </div>
 
-          <nav className="flex-1 px-4 space-y-1">
+          <nav className="flex-1 px-4 space-y-1 overflow-y-auto">
             <NavItem 
               icon={<LayoutDashboard size={20} />} 
               label="Painel" 
@@ -225,7 +236,8 @@ export default function App() {
               active={currentView === 'cases'} 
               onClick={() => setCurrentView('cases')} 
             />
-            <NavItem 
+            <NavItem icon={<Search size={20} />} label="Consultas" active={currentView === 'consultas'} onClick={() => setCurrentView('consultas')} />
+            <NavItem
               icon={<Users size={20} />} 
               label="Clientes" 
               active={currentView === 'clients'} 
@@ -245,7 +257,7 @@ export default function App() {
             />
             <NavItem 
               icon={<BarChart3 size={20} />} 
-              label="Análises" 
+              label="Agenda e financeiro"
               active={currentView === 'analytics'} 
               onClick={() => setCurrentView('analytics')} 
             />
@@ -283,7 +295,10 @@ export default function App() {
               <Search size={18} className="text-gray-400" />
               <input 
                 type="text" 
-                placeholder="Buscar processos, clientes ou documentos..." 
+                placeholder="Buscar clientes e processos..."
+                aria-label="Buscar clientes e processos"
+                value={term}
+                onChange={e => { setTerm(e.target.value); setCurrentView('consultas'); }}
                 className="bg-transparent border-none focus:ring-0 text-sm w-full text-gray-900 placeholder:text-gray-400"
               />
             </div>
@@ -312,6 +327,7 @@ export default function App() {
                 exit={{ opacity: 0, y: -10 }}
                 transition={{ duration: 0.2 }}
               >
+                {currentView === 'consultas' && <Consultas clients={clients} cases={cases} term={term} setTerm={setTerm} openCase={id => {setSelectedCaseId(id); setCurrentView('case-detail');}} />}
                 {currentView === 'dashboard' && (
                   <DashboardView 
                     cases={cases} 
@@ -359,11 +375,7 @@ export default function App() {
                   <BillingView timeEntries={timeEntries} cases={cases} />
                 )}
                 {currentView === 'analytics' && (
-                  <div className="text-center py-20">
-                    <BarChart3 size={48} className="mx-auto text-gray-300 mb-4" />
-                    <h2 className="text-2xl font-serif text-gray-900">Análise da Prática</h2>
-                    <p className="text-gray-500 mt-2">Em breve: Insights de desempenho e acompanhamento de receita.</p>
-                  </div>
+                  <Office cases={cases} tasks={tasks} timeEntries={timeEntries} uid={user.uid} />
                 )}
               </motion.div>
             </AnimatePresence>
@@ -421,6 +433,15 @@ function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode, labe
   );
 }
 
+async function toggleTask(task:Task){
+  const completed=task.status==='completed';
+  if(task.cents && !window.confirm(completed?'Reabrir lançamento financeiro?':'Confirmar liquidação do lançamento financeiro?'))return;
+  try {
+    await updateDoc(doc(db,'tasks',task.id),{status:completed?'todo':'completed'});
+  } catch {
+    window.alert('Falha ao atualizar tarefa. Verifique a conexão e as permissões.');
+  }
+}
 // Sub-Views
 function DashboardView({ cases, tasks, clients, timeEntries, onViewCase, onViewAllTasks, onViewAllCases }: { 
   cases: Case[], 
@@ -449,14 +470,14 @@ function DashboardView({ cases, tasks, clients, timeEntries, onViewCase, onViewA
           <p className="text-gray-500 mt-1">Aqui está o que está acontecendo em sua prática hoje.</p>
         </div>
         <div className="text-right">
-          <p className="text-sm font-medium text-gray-900">{format(new Date(), 'EEEE, d \'de\' MMMM')}</p>
+          <p className="text-sm font-medium text-gray-900">{format(new Date(), "EEEE, d 'de' MMMM", { locale: ptBR })}</p>
           <p className="text-xs text-gray-500">Visão Geral</p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <StatCard title="Processos Ativos" value={activeCases.length} change="+2 este mês" />
-        <StatCard title="Tarefas Pendentes" value={pendingTasks.length} change="5 para hoje" />
+        <StatCard title="Processos Ativos" value={activeCases.length} change={cases.filter(c=>c.createdAt?.startsWith(format(new Date(),'yyyy-MM'))).length+' cadastrados este mês'} />
+        <StatCard title="Tarefas Pendentes" value={pendingTasks.length} change={pendingTasks.filter(t=>t.dueDate?.startsWith(format(new Date(),'yyyy-MM-dd'))).length+' para hoje'} />
         <StatCard title="Honorários Pendentes" value={formatCurrency(unbilledAmount)} change="Não faturado" />
       </div>
 
@@ -513,24 +534,24 @@ function DashboardView({ cases, tasks, clients, timeEntries, onViewCase, onViewA
             </button>
           </div>
           <div className="space-y-4">
-            {tasks.slice(0, 4).map(t => (
+            {pendingTasks.slice(0, 4).map(t => (
               <div key={t.id} className="flex items-center gap-4 p-4 rounded-2xl hover:bg-gray-50 transition-colors">
                 <div className={`w-2 h-12 rounded-full ${
-                  new Date(t.dueDate) < new Date() ? 'bg-red-400' : 'bg-indigo-400'
+                  t.dueDate < format(new Date(),'yyyy-MM-dd') ? 'bg-red-400' : 'bg-indigo-400'
                 }`} />
                 <div className="flex-1">
                   <h3 className="text-sm font-medium text-gray-900">{t.title}</h3>
                   <p className="text-xs text-gray-500 flex items-center gap-1">
                     <CalendarIcon size={12} />
-                    {format(new Date(t.dueDate), 'dd/MM/yyyy')}
+                    {format(parseISO(t.dueDate), 'dd/MM/yyyy')}
                   </p>
                 </div>
-                <button className="w-8 h-8 rounded-full border border-gray-200 flex items-center justify-center text-gray-400 hover:bg-white hover:text-emerald-500 transition-all">
+                <button aria-label="Concluir tarefa" onClick={()=>toggleTask(t)} className="w-8 h-8 rounded-full border border-gray-200 flex items-center justify-center text-gray-400 hover:bg-white hover:text-emerald-500 transition-all">
                   <CheckSquare size={16} />
                 </button>
               </div>
             ))}
-            {tasks.length === 0 && (
+            {pendingTasks.length === 0 && (
               <p className="text-center py-8 text-gray-400 text-sm italic">Nenhuma tarefa encontrada.</p>
             )}
           </div>
@@ -716,7 +737,7 @@ function TasksView({ tasks, cases, onAddTask }: { tasks: Task[], cases: Case[], 
             <tbody className="divide-y divide-gray-50">
               {tasks.map(task => {
                 const associatedCase = cases.find(c => c.id === task.caseId);
-                const isOverdue = new Date(task.dueDate) < new Date() && task.status !== 'completed';
+                const isOverdue = task.dueDate < format(new Date(),'yyyy-MM-dd') && task.status !== 'completed';
 
                 return (
                   <tr key={task.id} className="hover:bg-gray-50/50 transition-colors group">
@@ -748,7 +769,7 @@ function TasksView({ tasks, cases, onAddTask }: { tasks: Task[], cases: Case[], 
                     <td className="px-6 py-4">
                       <div className="flex flex-col">
                         <span className={`text-sm font-medium ${isOverdue ? 'text-red-600' : 'text-gray-700'}`}>
-                          {format(new Date(task.dueDate), 'dd/MM/yyyy')}
+                          {format(parseISO(task.dueDate), 'dd/MM/yyyy')}
                         </span>
                         <span className="text-[10px] text-gray-400 uppercase font-bold">
                           {isOverdue ? 'Atrasado' : 'Vencimento'}
@@ -756,9 +777,7 @@ function TasksView({ tasks, cases, onAddTask }: { tasks: Task[], cases: Case[], 
                       </div>
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <button className="p-2 text-gray-300 hover:text-gray-600 transition-colors">
-                        <Settings size={18} />
-                      </button>
+                      <button onClick={()=>toggleTask(task)} className="text-sm text-indigo-700 hover:underline">{task.status==='completed'?'Reabrir':'Concluir'}</button>
                     </td>
                   </tr>
                 );
@@ -887,12 +906,16 @@ function CaseDetailView({
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedDoc, setGeneratedDoc] = useState<string | null>(null);
 
+  const [useAI,setUseAI]=useState(false);
+  const [docError,setDocError]=useState('');
   const handleGenerate = async (type: string) => {
     if (!client) return;
     setIsGenerating(true);
-    const doc = await generateLegalDocument(type, caseData, client);
-    setGeneratedDoc(doc);
-    setIsGenerating(false);
+    setDocError('');
+    try {
+      setGeneratedDoc(useAI?await generateLegalDocument(type,caseData,client):draft(type,caseData,client));
+    } catch(e){setDocError(e instanceof Error?e.message:'Falha ao gerar minuta.');}
+    finally {setIsGenerating(false);}
   };
 
   return (
@@ -932,7 +955,7 @@ function CaseDetailView({
             </div>
           </div>
 
-          {/* DataJud Info */}
+          <details><summary className="cursor-pointer text-indigo-700 mb-3">Consultar andamento atualizado</summary><PublicQueries initial={caseData.caseNumber} /></details>
           {caseData.dataJudInfo && (
             <div className="bg-indigo-50 rounded-[32px] p-8 border border-indigo-100">
               <div className="flex items-center justify-between mb-6">
@@ -974,8 +997,11 @@ function CaseDetailView({
               <h2 className="text-xl font-serif font-medium text-gray-900">Gerador de Documentos</h2>
               <Wand2 size={20} className="text-indigo-500" />
             </div>
+            <p className="text-sm mb-3">Edite e baixe a minuta antes de sair. As alterações ficam nesta tela.</p>
+            <label className="block text-sm mb-4"><input type="checkbox" checked={useAI} onChange={e=>setUseAI(e.target.checked)}/> Usar Gemini e enviar descrição do caso e tribunal ao Google. Revise dados confidenciais antes de ativar.</label>
+            {docError&&<p role="alert" className="text-red-700">{docError}</p>}
             <div className="flex flex-wrap gap-3 mb-8">
-              {['Petição Inicial', 'Procuração', 'Contrato de Honorários', 'Contestação', 'Recurso'].map(type => (
+              {documentTypes.map(type => (
                 <button 
                   key={type}
                   onClick={() => handleGenerate(type)}
@@ -994,20 +1020,18 @@ function CaseDetailView({
               </div>
             )}
 
-            {generatedDoc && !isGenerating && (
+            {generatedDoc!==null && !isGenerating && (
               <motion.div 
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 className="bg-gray-50 rounded-2xl p-8 border border-gray-100 relative group"
               >
-                <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button className="p-2 bg-white rounded-lg shadow-sm text-gray-500 hover:text-gray-900">
-                    <Download size={18} />
-                  </button>
-                </div>
-                <div className="prose prose-sm max-w-none prose-indigo">
-                  <Markdown>{generatedDoc}</Markdown>
-                </div>
+                <button className="flex gap-2 mb-4" onClick={()=>{
+                  const link=document.createElement('a');
+                  link.href=URL.createObjectURL(new Blob([generatedDoc],{type:'text/plain;charset=utf-8'}));
+                  link.download='minuta.md';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+                }}><Download size={18}/> Baixar minuta</button>
+                <textarea aria-label="Minuta" className="w-full bg-white rounded-xl p-3 text-sm" rows={18} value={generatedDoc} onChange={e=>setGeneratedDoc(e.target.value)}/>
               </motion.div>
             )}
           </div>

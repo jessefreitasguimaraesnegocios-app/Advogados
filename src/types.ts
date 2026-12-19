@@ -13,6 +13,7 @@ export interface Client {
   name: string;
   email?: string;
   phone?: string;
+  documentNumber?: string;
   address?: string;
   createdAt: string;
   createdBy: string;
@@ -33,6 +34,8 @@ export interface Case {
 }
 
 export interface Task {
+  category?: string;
+  cents?: number;
   id: string;
   title: string;
   description?: string;

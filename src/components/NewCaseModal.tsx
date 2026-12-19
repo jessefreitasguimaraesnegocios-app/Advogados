@@ -34,7 +34,14 @@ export function NewCaseModal({ isOpen, onClose, clients, userId, onAddNewClient 
     setIsSearching(true);
     setError(null);
     
-    const result = await searchProcess(caseNumber);
+    let result;
+    try { result = await searchProcess(caseNumber); }
+    catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha na consulta.');
+      setIsSearching(false);
+      setStep(2);
+      return;
+    }
     setIsSearching(false);
     
     if (result) {
@@ -135,8 +142,8 @@ export function NewCaseModal({ isOpen, onClose, clients, userId, onAddNewClient 
                     <input 
                       type="text" 
                       placeholder="0000000-00.0000.0.00.0000"
-                      value={caseNumber}
-                      onChange={(e) => setCaseNumber(e.target.value)}
+                      value={caseNumber} disabled={isSearching}
+                      onChange={(e) => {setCaseNumber(e.target.value);setDataJudResult(null);}}
                       className="flex-1 px-4 py-3 rounded-xl border border-indigo-200 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none text-sm"
                     />
                     <button 

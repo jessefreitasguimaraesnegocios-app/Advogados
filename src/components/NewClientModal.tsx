@@ -13,7 +13,7 @@ interface Props {
 export function NewClientModal({ isOpen, onClose, userId }: Props) {
   const [formData, setFormData] = useState({
     name: '',
-    email: '',
+    documentNumber: '', email: '',
     phone: '',
     address: ''
   });
@@ -27,7 +27,7 @@ export function NewClientModal({ isOpen, onClose, userId }: Props) {
         createdAt: new Date().toISOString()
       });
       onClose();
-      setFormData({ name: '', email: '', phone: '', address: '' });
+      setFormData({ name: '', documentNumber: '', email: '', phone: '', address: '' });
     } catch (err) {
       console.error('Error adding client:', err);
     }
@@ -62,6 +62,10 @@ export function NewClientModal({ isOpen, onClose, userId }: Props) {
             />
           </div>
           <div>
+            <label className="block mb-4 text-sm">CPF ou CNPJ (opcional)
+              <input className="block w-full mt-2 border border-gray-200 rounded-xl p-3" maxLength={18}
+                value={formData.documentNumber} onChange={e => setFormData({...formData,documentNumber:e.target.value})} />
+            </label>
             <label className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">E-mail</label>
             <input 
               type="email" 

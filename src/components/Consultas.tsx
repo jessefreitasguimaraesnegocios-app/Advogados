@@ -34,8 +34,14 @@ export function Consultas({ clients, cases, term, setTerm, openCase }: Props) {
 
   return <section className="space-y-6">
     <h1 className="font-serif text-3xl font-medium">Central de consultas</h1>
-    <OabSearch cases={cases} openCase={openCase} />
-    <PublicQueries />
+    <OabSearch clients={clients} cases={cases} openCase={openCase} />
+    <PublicQueries renderImport={row=>{
+      const number=String(row.Processo||'').replace(/\D/g,'');
+      if(number.length!==20)return null;
+      const saved=cases.find(c=>c.caseNumber?.replace(/\D/g,'')===number);
+      return saved?<button className="text-indigo-700" onClick={()=>openCase(saved.id)}>Abrir cadastro</button>:
+        <ImportCase key={number} hit={{number,subject:row.Classe,unit:row.Órgão,day:row.Disponibilização}} court={row.Tribunal||''} clients={clients}/>;
+    }}/>
     <div className="bg-white rounded-2xl p-5 border border-gray-200 space-y-3">
       <label className="block font-medium" htmlFor="lookup">Buscar nos registros da minha conta</label>
       <input id="lookup" className="w-full border border-gray-200 rounded-xl p-3 text-sm focus:ring-2 focus:ring-indigo-500"
@@ -101,10 +107,10 @@ const portals:Record<string,Record<string,string>>={
  SE:{eproc:'www.tjse.jus.br/portal/servicos/judiciais/eproc'},
  TO:{eproc:'www.tjto.jus.br/eproc'}
 };
-type Hit={number:string,day?:string,subject?:string,unit?:string};
+type Hit={number:string,names?:string[],day?:string,subject?:string,unit?:string};
 const mask=(n:string)=>n.replace(/^(\d{7})(\d{2})(\d{4})(\d)(\d{2})(\d{4})$/,'$1-$2.$3.$4.$5.$6');
 const day=(d:Date)=>format(d,'yyyy-MM-dd');
-function OabSearch({cases,openCase}:Pick<Props,'cases'|'openCase'>){
+function OabSearch({clients,cases,openCase}:Pick<Props,'clients'|'cases'|'openCase'>){
  const [uf,setUf]=React.useState('MG'),[state,setState]=React.useState('MG');
  const [oab,setOab]=React.useState(''),[start,setStart]=React.useState(day(subDays(new Date(),29))),[end,setEnd]=React.useState(day(new Date()));
  const [rows,setRows]=React.useState<Hit[]>([]),[msg,setMsg]=React.useState(''),[busy,setBusy]=React.useState(false);
@@ -132,7 +138,9 @@ function OabSearch({cases,openCase}:Pick<Props,'cases'|'openCase'>){
          const data=await consult('oab',oab,{uf,state,from,to:day(last),page});
          if(cancel.current)return;
          for(const hit of data.items){
-           if((found.get(hit.number)?.day||'')<hit.day)found.set(hit.number,hit);
+           const prev=found.get(hit.number);
+           found.set(hit.number,{...(!prev||!prev.day||prev.day<hit.day?hit:prev),
+             names:Array.from(new Set<string>([...(prev?.names||[]),...(hit.names||[])]))});
          }
          seen+=data.received;
          ignored+=data.received-data.items.length;
@@ -193,8 +201,77 @@ function OabSearch({cases,openCase}:Pick<Props,'cases'|'openCase'>){
       const saved=known.get(r.number);
       return <div className="py-3" key={r.number}><strong>{mask(r.number)}</strong> · {r.day?'DJEN · '+r.day.split('-').reverse().join('/'):'Relatório · vínculo não verificado'}
       <p>{[r.subject,r.unit].filter(Boolean).join(' · ')}</p>
+      {!saved&&!busy&&<ImportCase hit={r} court={tj} clients={clients}/> }
       {saved&&<button className="text-indigo-700" onClick={()=>openCase(saved.id)}>Abrir cadastro</button>}</div>
     })}</div>
    </>}
  </section>
+}
+
+import {auth,db} from '../firebase';
+import {collection,doc,writeBatch,query,where,getDocsFromServer} from 'firebase/firestore';
+
+function ImportCase({hit,court,clients}:{hit:Hit,court:string,clients:Client[]}){
+ const [editing,setEditing]=React.useState(false);
+ const [name,setName]=React.useState(hit.names?.length===1?hit.names[0]:'');
+ const [client,setClient]=React.useState('');
+ const [title,setTitle]=React.useState((hit.subject||'Processo '+mask(hit.number)).slice(0,499));
+ const [saving,setSaving]=React.useState(false);
+ const [error,setError]=React.useState('');
+ const [active,setActive]=React.useState(false);
+ const matching=clients.filter(c=>normalize(c.name)===normalize(name)&&normalize(name));
+ const field='block w-full rounded-xl border border-gray-300 bg-white p-2.5 mt-1';
+ async function save(e:React.FormEvent){
+   e.preventDefault();
+   if(saving)return;
+   setError('');setSaving(true);
+   try{
+     const uid=auth.currentUser?.uid;
+     if(!uid)throw Error('Entre na sua conta para importar.');
+     if(!title.trim()||(!client&&!name.trim()))throw Error('Confira o título e o cliente.');
+     const owned=(path:string)=>getDocsFromServer(query(collection(db,path),where('createdBy','==',uid)));
+     const [people,matters]=await Promise.all([owned('clients'),owned('cases')]);
+     if(matters.docs.some(d=>String(d.data().caseNumber).replace(/\D/g,'')===hit.number))
+       throw Error('Processo já cadastrado. Confira a aba Processos.');
+     if(client&&!people.docs.some(d=>d.id===client))throw Error('Selecione um cliente disponível.');
+     if(!client&&people.docs.some(d=>normalize(d.data().name)===normalize(name)))
+       throw Error('Nome já cadastrado. Confira a identidade e selecione o cliente existente.');
+     if(auth.currentUser?.uid!==uid)throw Error('A conta foi alterada. Consulte novamente.');
+     const batch=writeBatch(db),now=new Date().toISOString();
+     const person=client?doc(db,'clients',client):doc(collection(db,'clients'));
+     if(!client)batch.set(person,{name:name.trim(),createdBy:uid,createdAt:now});
+     batch.set(doc(collection(db,'cases')),{
+       caseNumber:mask(hit.number),title:title.trim(),clientId:person.id,
+       court:[court,hit.unit].filter(Boolean).join(' · '),
+       description:hit.day?'Publicação no DJEN em '+hit.day:'Importado pela Central de consultas',
+       status:active?'active':'pending',createdBy:uid,createdAt:now,updatedAt:now
+     });
+     await batch.commit();
+     setEditing(false);
+   }catch(e:any){setError(e?.code?'Não foi possível confirmar a gravação. Confira a conexão e as permissões.':e.message);}
+   finally{setSaving(false);}
+ }
+ if(!editing)return <button className="mt-2 font-medium text-indigo-700 hover:underline" onClick={()=>setEditing(true)}>Importar processo e vincular cliente</button>;
+ return <form onSubmit={save} className="mt-3 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 text-sm">
+  <fieldset disabled={saving} className="space-y-3">
+   <legend className="font-semibold">Revisar cadastro · {mask(hit.number)}</legend>
+   <p>{[court,hit.unit].filter(Boolean).join(' · ')}</p>
+   <label className="block">Título do processo<input required className={field} maxLength={499} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+   <label className="block">Cliente<select className={field} value={client} onChange={e=>{setClient(e.target.value);setError('')}}>
+     <option value="">Criar cliente</option>
+     {clients.map(c=><option key={c.id} value={c.id}>{[c.name,c.documentNumber||c.email||c.phone||c.id.slice(-6)].join(' · ')}</option>)}
+   </select></label>
+   {!client&&<>
+     {!!hit.names?.length&&<div><p>Destinatários do DJEN · confirme quem você representa.</p>
+       <div className="flex gap-2 flex-wrap mt-2">{hit.names.map(n=><button type="button" key={n} className="bg-white border border-indigo-200 rounded-lg px-3 py-2 text-indigo-800" onClick={()=>{setName(n);setError('')}}>{n}</button>)}</div>
+     </div>}
+     <label className="block">Nome do novo cliente<input required maxLength={199} className={field} value={name} onChange={e=>{setName(e.target.value);setError('')}} placeholder="Informe a parte que você representa"/></label>
+     {matching.length>0&&<div>Já existe um cadastro com esse nome. {matching.map(c=><button key={c.id} type="button" className="underline text-indigo-700" onClick={()=>{setClient(c.id);setError('')}}>Usar {c.name} · {c.documentNumber||c.email||c.phone||c.id.slice(-6)}</button>)}</div>}
+   </>}
+   <label className="block"><input type="checkbox" checked={active} onChange={e=>setActive(e.target.checked)}/> Processo ativo (se desmarcado, fica pendente)</label>
+   {error&&<p role="alert" className="text-red-700">{error}</p>}
+   <div className="flex flex-wrap items-center gap-4"><button disabled={!client&&!!matching.length} className="bg-gray-900 text-white px-4 py-2 rounded-xl disabled:opacity-50">{saving?'Salvando…':client?'Salvar processo':'Salvar cliente e processo'}</button>
+   <button type="button" onClick={()=>setEditing(false)}>Cancelar</button></div>
+  </fieldset>
+ </form>
 }

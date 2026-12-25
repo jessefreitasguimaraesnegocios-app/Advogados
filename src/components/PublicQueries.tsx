@@ -12,7 +12,7 @@ type Kind=keyof typeof sources;
 const field='w-full min-w-0 rounded-xl border border-gray-300 px-3 py-2.5 bg-white text-sm';
 const date=(d:Date)=>format(d,'yyyy-MM-dd');
 
-export function PublicQueries({initial=''}:{initial?:string}){
+export function PublicQueries({initial='',renderImport}:{initial?:string,renderImport?:(row:any)=>React.ReactNode}){
   const [kind,setKind]=useState<Kind>(initial?'processo':'cnpj');
   const [value,setValue]=useState(initial);
   const [uf,setUf]=useState('');
@@ -76,6 +76,7 @@ export function PublicQueries({initial=''}:{initial?:string}){
           <dt className="font-medium text-gray-600">{label}</dt>
           <dd className="whitespace-pre-wrap break-words min-w-0 max-h-80 overflow-auto">{String(v)}</dd>
         </div>)}
+        {(kind==='processo'||kind==='djen')&&renderImport&&<div className="py-3">{renderImport(row)}</div>}
       </dl>)}
       {kind==='djen' && <div className="flex gap-4 text-indigo-700"><button disabled={result.page===1} onClick={()=>run(result.page-1)}>Anterior</button>
         Página {result.page}<button disabled={result.page>=100||result.page*10>=result.total} onClick={()=>run(result.page+1)}>Próxima</button></div>}

@@ -162,7 +162,8 @@ export function registerQueries(app: Express) {
           if(!r.ativo || r.siglaTribunal!==tj || !date(day)||day<from||day>to||number.length!==20) continue;
           if(!r.destinatarioadvogados?.some(({advogado:a}:any)=>a?.uf_oab===uf &&
             /^\d+$/.test(String(a.numero_oab)) && Number(a.numero_oab)===Number(value))) continue;
-          items.push({number,day,unit:r.nomeOrgao,subject:r.nomeClasse});
+          const names=(r.destinatarios||[]).map((p:any)=>p?.nome).filter((n:any)=>typeof n==='string' && n.trim() && n.length<200);
+          items.push({number,day,unit:r.nomeOrgao,subject:r.nomeClasse,names:[...new Set(names)]});
         }
         res.json({items,total:Number(data.count),received:data.items.length});return;
       }

@@ -121,7 +121,7 @@ function OabSearch({clients,cases,openCase}:Pick<Props,'clients'|'cases'|'openCa
  const links={[tj]:'www.'+tj.toLowerCase()+'.jus.br/',...portals[state]};
  const field='mt-1 w-full rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm';
  const known=new Map(cases.map(c=>[c.caseNumber?.replace(/\D/g,''),c]));
- function clear(){setRows([]);setMsg('');setFilter('');}
+ function clear(){setSummary('');setRows([]);setMsg('');setFilter('');}
  async function search(){
    clear();
    if(!Number(oab)||start>end)return setMsg('Confira o número da OAB e as datas.');
@@ -168,12 +168,28 @@ function OabSearch({clients,cases,openCase}:Pick<Props,'clients'|'cases'|'openCa
    setMsg(m=>m+' Relatório · '+(found.size-rows.length)+' novos números válidos do '+tj+'.');
    setRows([...found.values()]);setReport('');setFilter('');
  }
+ const [importing,setImporting]=React.useState(false);
+ const [summary,setSummary]=React.useState('');
+ const hits=rows.filter(r=>r.day);
+ const fresh=hits.filter(r=>!known.has(r.number));
+ const single=fresh.filter(r=>parties(r).length===1);
+ async function importAll(){
+   if(importing||busy)return;
+   setImporting(true);
+   setSummary('Verificando cadastros…');
+   try{
+     const result=await saveAll(hits,tj,uf,oab,setSummary);
+     setSummary(result);
+   }catch{
+     setSummary('Importação interrompida. Confira sua conexão e tente de novo. Os processos já salvos serão ignorados.');
+   }finally{setImporting(false);}
+ }
  const visible=rows.filter(r=>r.number.includes(filter.replace(/\D/g,'')));
  return <section className="bg-white rounded-2xl border border-gray-200 p-5 space-y-4 text-sm">
    <h2 className="font-serif text-2xl">Processos por OAB</h2>
    <p className="text-gray-600">Busca nas publicações do DJEN do tribunal estadual escolhido. Uma publicação não confirma representação atual. Processos sem publicação no período ou em sigilo podem não aparecer.</p>
    <form onSubmit={e=>{e.preventDefault();search()}} onChange={clear}>
-    <fieldset disabled={busy} className="grid grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+    <fieldset disabled={busy||importing} className="grid grid-cols-2 lg:grid-cols-6 gap-3 items-end">
      <label className="col-span-2">Inscrição da OAB<input required className={field} placeholder="Somente números" inputMode="numeric" value={oab} maxLength={9} onChange={e=>setOab(e.target.value.replace(/\D/g,''))}/></label>
      <label>UF da OAB<select className={field} value={uf} onChange={e=>setUf(e.target.value)}>{regions.map(u=><option key={u}>{u}</option>)}</select></label>
      <label>Estado do TJ<select className={field} value={state} onChange={e=>{setState(e.target.value);setReport('')}}>{regions.map(u=><option key={u}>{u}</option>)}</select></label>
@@ -189,11 +205,20 @@ function OabSearch({clients,cases,openCase}:Pick<Props,'clients'|'cases'|'openCa
     <details><summary className="cursor-pointer">Adicionar números de um relatório do tribunal</summary>
      <p className="my-2">Cole a lista do seu painel de advogado. A leitura é local e verifica o número CNJ e o tribunal, sem confirmar o vínculo com a OAB. Os resultados são temporários.</p>
      <textarea className={field} aria-label="Relatório do tribunal" value={report} onChange={e=>setReport(e.target.value)}/>
-     <button disabled={busy||!report} className="mt-2 text-indigo-700 disabled:opacity-50" onClick={merge}>Incluir na lista</button>
+     <button disabled={busy||importing||!report} className="mt-2 text-indigo-700 disabled:opacity-50" onClick={merge}>Incluir na lista</button>
     </details>
    </div>
    <p role="status" className="text-slate-600">{msg}</p>
    {(msg||rows.length>0)&&<strong className="block">{rows.length} processos distintos</strong>}
+   {!busy&&hits.length>0&&<div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-4 space-y-2">
+     <h3 className="font-semibold">Importação em lote · {tj} · OAB {uf} {oab}</h3>
+     <p>{fresh.length} novos · {hits.length-fresh.length} já cadastrados · {single.length} com um único nome sugerido</p>
+     <p>Inclui toda a busca por OAB, mesmo com filtro. Números colados de relatórios ficam de fora. Os processos entram como pendentes. Confira os vínculos em Clientes.</p>
+     <button disabled={importing||!fresh.length} className="bg-indigo-700 text-white px-4 py-3 rounded-xl disabled:opacity-50" onClick={importAll}>
+       {importing?'Importando…':fresh.length?'Importar todos e preencher Clientes ('+fresh.length+')':'Todos os resultados já estão cadastrados'}
+     </button>
+     <p role="status" className="font-medium">{summary}</p>
+   </div>}
    {!!rows.length&&<>
     <div className="flex items-center flex-wrap gap-4"><input className={field+' max-w-xs'} placeholder="Filtrar por número" aria-label="Filtrar por número" value={filter} onChange={e=>setFilter(e.target.value)}/>
     <a className="text-indigo-700" download={tj+'-processos.csv'} href={'data:text/csv;charset=utf-8,'+encodeURIComponent('\ufeffProcesso;Fonte;Última publicação\r\n'+visible.map(r=>[mask(r.number),r.day?'DJEN':'Relatório',r.day||''].join(';')).join('\r\n'))}>Exportar CSV ({visible.length})</a></div>
@@ -201,7 +226,7 @@ function OabSearch({clients,cases,openCase}:Pick<Props,'clients'|'cases'|'openCa
       const saved=known.get(r.number);
       return <div className="py-3" key={r.number}><strong>{mask(r.number)}</strong> · {r.day?'DJEN · '+r.day.split('-').reverse().join('/'):'Relatório · vínculo não verificado'}
       <p>{[r.subject,r.unit].filter(Boolean).join(' · ')}</p>
-      {!saved&&!busy&&<ImportCase hit={r} court={tj} clients={clients}/> }
+      {!saved&&!busy&&!importing&&<ImportCase hit={r} court={tj} clients={clients}/> }
       {saved&&<button className="text-indigo-700" onClick={()=>openCase(saved.id)}>Abrir cadastro</button>}</div>
     })}</div>
    </>}
@@ -274,4 +299,140 @@ function ImportCase({hit,court,clients}:{hit:Hit,court:string,clients:Client[]})
    <button type="button" onClick={()=>setEditing(false)}>Cancelar</button></div>
   </fieldset>
  </form>
+}
+
+type ImportedCase=Case & {reviewOab?:boolean,candidates?:string[],suggestedId?:string};
+const personKey=(n:string)=>n.trim().replace(/\s+/g,' ').toLocaleUpperCase('pt-BR');
+function parties(hit:Hit){
+ const names=new Map<string,string>();
+ for(const raw of hit.names||[]){
+   const n=raw.trim();
+   if(n.length<3||n.length>=200||!/[a-zÀ-ÿ]/i.test(n)||/\*|sigiloso|segredo de justiça|não informado/i.test(n))continue;
+   names.set(personKey(n),n);
+ }
+ return [...names.values()];
+}
+async function saveAll(hits:Hit[],court:string,uf:string,oab:string,progress:(s:string)=>void){
+ const uid=auth.currentUser?.uid;
+ if(!uid)throw Error();
+ const owned=(path:string)=>getDocsFromServer(query(collection(db,path),where('createdBy','==',uid)));
+ const [people,matters]=await Promise.all([owned('clients'),owned('cases')]);
+ const ids=new Map<string,string>();
+ for(const d of people.docs){
+   const k=personKey(d.data().name);
+   ids.set(k,ids.has(k)?'':d.id);
+ }
+ const known=new Set(matters.docs.map(d=>String(d.data().caseNumber).replace(/\D/g,'')));
+ const pending=hits.filter(h=>!known.has(h.number)&&known.add(h.number));
+ let created=0,unassigned=0;
+ for(let i=0;i<pending.length;i+=150){
+   const chunk=pending.slice(i,i+150);
+   const batch=writeBatch(db),now=new Date().toISOString();
+   for(const h of chunk){
+     const names=parties(h);
+     let suggestedId='';
+     if(names.length===1){
+       const k=personKey(names[0]);
+       if(!ids.has(k)){
+         const person=doc(collection(db,'clients'));
+         batch.set(person,{name:names[0],suggested:true,createdBy:uid,createdAt:now});
+         ids.set(k,person.id);created++;
+       }
+       suggestedId=ids.get(k)||'';
+     }
+     if(!suggestedId)unassigned++;
+     batch.set(doc(collection(db,'cases')),{
+       caseNumber:mask(h.number),title:(h.subject||'Processo '+mask(h.number)).slice(0,499),
+       court:[court,h.unit].filter(Boolean).join(' · '),status:'pending',
+       description:'DJEN · '+h.day+' · OAB '+uf+' '+oab,
+       clientId:'',suggestedId,reviewOab:true,candidates:names.slice(0,100),
+       createdBy:uid,createdAt:now,updatedAt:now
+     });
+   }
+   if(auth.currentUser?.uid!==uid)throw Error();
+   await batch.commit();
+   progress((i+chunk.length)+' de '+pending.length+' processos importados. Mantenha a página aberta.');
+ }
+ return pending.length+' processos importados · '+created+' novos clientes sugeridos · '+unassigned+' sem sugestão única · '+(hits.length-pending.length)+' já cadastrados.';
+}
+
+export function ReviewClients({clients,cases}:{clients:Client[],cases:Case[]}){
+ const [busy,setBusy]=React.useState(false),[message,setMessage]=React.useState('');
+ const [choices,setChoices]=React.useState<Record<string,string>>({});
+ const [custom,setCustom]=React.useState<Record<string,string>>({});
+ const [expanded,setExpanded]=React.useState('');
+ const groups=new Map<string,ImportedCase[]>();
+ for(const c of cases as ImportedCase[]){
+   if(!c.reviewOab||c.clientId)continue;
+   const k=c.suggestedId?'person:'+c.suggestedId:c.candidates?.length?'names:'+JSON.stringify([...c.candidates].sort()):'case:'+c.id;
+   if(!groups.has(k))groups.set(k,[]);
+   groups.get(k)!.push(c);
+ }
+ const clientIds=new Set(clients.map(c=>c.id));
+ const selected=(k:string,list:ImportedCase[])=>choices[k]??(list[0].suggestedId&&clientIds.has(list[0].suggestedId)?list[0].suggestedId:'');
+ const ready=[...groups].filter(([k,list])=>selected(k,list)&& (selected(k,list)!=='new'||custom[k]?.trim()));
+ async function confirmLinks(){
+   if(busy)return;
+   setBusy(true);setMessage('Salvando vínculos…');
+   try{
+     const uid=auth.currentUser?.uid;
+     if(!uid)throw Error();
+     const names=new Map<string,string>();
+     for(const p of clients){
+       const k=personKey(p.name);names.set(k,names.has(k)?'':p.id);
+     }
+     let count=0,ops=0,batch=writeBatch(db);
+     async function flush(){
+       if(!ops)return;
+       if(auth.currentUser?.uid!==uid)throw Error();
+       await batch.commit();
+       batch=writeBatch(db);ops=0;
+     }
+     for(const [k,list] of ready){
+       const choice=selected(k,list);
+       const name=custom[k]?.trim()||'';
+       const id=choice==='new'?names.get(personKey(name)):choice;
+       if(id===''){await flush();setMessage('Há clientes com o mesmo nome. Selecione o cadastro correto.');return;}
+       const ref=id?doc(db,'clients',id):doc(collection(db,'clients'));
+       for(let i=0;i<list.length;i+=200){
+         const now=new Date().toISOString();
+         if(!i){
+           ops++;
+           if(!id)batch.set(ref,{name,createdAt:now,createdBy:uid});
+           else batch.update(ref,{suggested:false});
+         }
+         const chunk=list.slice(i,i+200);
+         for(const c of chunk)batch.update(doc(db,'cases',c.id),{clientId:ref.id,reviewOab:false,suggestedId:'',candidates:[],updatedAt:now});
+         ops+=chunk.length;
+         if(ops>=180)await flush();
+         count+=chunk.length;
+         if(!id)names.set(personKey(name),ref.id);
+       }
+     }
+     await flush();
+     setChoices({});setCustom({});setMessage(count+' vínculos confirmados.');
+   }catch{setMessage('Não foi possível concluir. Confira os vínculos restantes antes de tentar novamente.');}
+   finally{setBusy(false);}
+ }
+ if(!groups.size&&!message)return null;
+ return <section className="bg-white rounded-2xl border border-indigo-100 p-5 text-sm space-y-3">
+   <h2 className="font-serif text-xl">Clientes sugeridos pela OAB</h2>
+   {groups.size>0&&<>
+    <p>Os nomes vêm das publicações e podem incluir a parte contrária. Revise as sugestões agrupadas. Escolha “Deixar pendente” para excluir um grupo da confirmação.</p>
+    <fieldset disabled={busy} className="divide-y max-h-96 overflow-y-auto">
+    {[...groups].map(([k,list])=><div key={k} className="py-3 space-y-2">
+      <details><summary className="cursor-pointer font-medium">{list[0].candidates?.join(' · ')||'Sem nome publicado'} ({list.length})</summary>
+       {list.map(c=><p key={c.id}>{c.caseNumber} · {c.title}</p>)}</details>
+      <select onFocus={()=>setExpanded(k)} aria-label={'Cliente de '+list[0].caseNumber} className="border p-2 rounded-xl w-full" value={selected(k,list)} onChange={e=>setChoices({...choices,[k]:e.target.value})}>
+       <option value="">Deixar pendente</option><option value="new">Informar nome do cliente</option>
+       {clients.filter(c=>expanded===k||c.id===selected(k,list)).map(c=><option key={c.id} value={c.id}>{c.name} · {c.documentNumber||c.email||c.id.slice(-6)}</option>)}
+      </select>
+      {selected(k,list)==='new'&&<><input placeholder="Nome do cliente" className="w-full border p-2 rounded-xl" maxLength={199} value={custom[k]||''} onChange={e=>setCustom({...custom,[k]:e.target.value})}/>
+       {list[0].candidates?.map(n=><button key={n} className="text-indigo-700 mr-3" onClick={()=>setCustom({...custom,[k]:n})}>{n}</button>)}</>}
+    </div>)}
+    </fieldset>
+    <button disabled={busy||!ready.length} onClick={confirmLinks} className="rounded-xl bg-indigo-700 text-white px-4 py-2 disabled:opacity-50">Confirmar vínculos selecionados ({ready.reduce((n,[,list])=>n+list.length,0)})</button>
+   </>}
+   <p role="status">{message}</p>
+ </section>
 }

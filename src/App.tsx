@@ -1,6 +1,6 @@
 import { Office } from './components/Office';
 import { PublicQueries } from './components/PublicQueries';
-import { Consultas } from './components/Consultas';
+import { Consultas, ReviewClients } from './components/Consultas';
 import React, { useState, useEffect } from 'react';
 import { 
   onAuthStateChanged, 
@@ -330,7 +330,7 @@ export default function App() {
                 {currentView === 'consultas' && <Consultas clients={clients} cases={cases} term={term} setTerm={setTerm} openCase={id => {setSelectedCaseId(id); setCurrentView('case-detail');}} />}
                 {currentView === 'dashboard' && (
                   <DashboardView 
-                    cases={cases} 
+                    cases={cases}
                     tasks={tasks} 
                     clients={clients} 
                     timeEntries={timeEntries}
@@ -344,7 +344,7 @@ export default function App() {
                 )}
                 {currentView === 'cases' && (
                   <CasesView 
-                    cases={cases} 
+                    cases={cases}
                     onAddCase={() => setIsCaseModalOpen(true)}
                     onViewCase={(id) => {
                       setSelectedCaseId(id);
@@ -353,7 +353,7 @@ export default function App() {
                   />
                 )}
                 {currentView === 'clients' && (
-                  <ClientsView 
+                  <ClientsView cases={cases}
                     clients={clients} 
                     onAddClient={() => setIsClientModalOpen(true)}
                   />
@@ -629,7 +629,7 @@ function CasesView({ cases, onAddCase, onViewCase }: { cases: Case[], onAddCase:
   );
 }
 
-function ClientsView({ clients, onAddClient }: { clients: Client[], onAddClient: () => void }) {
+function ClientsView({ cases, clients, onAddClient }: { cases: Case[], clients: Client[], onAddClient: () => void }) {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -642,6 +642,7 @@ function ClientsView({ clients, onAddClient }: { clients: Client[], onAddClient:
         </button>
       </div>
 
+      <ReviewClients cases={cases} clients={clients}/>
       <div className="bg-white rounded-[32px] border border-gray-100 shadow-sm overflow-hidden">
         <table className="w-full text-left">
           <thead>
@@ -669,7 +670,7 @@ function ClientsView({ clients, onAddClient }: { clients: Client[], onAddClient:
                 </td>
                 <td className="px-8 py-5">
                   <span className="px-3 py-1 bg-emerald-50 text-emerald-600 rounded-full text-[10px] font-bold uppercase tracking-wider">
-                    Ativo
+                    {(client as Client & {suggested?:boolean}).suggested?'A confirmar':'Ativo'}
                   </span>
                 </td>
                 <td className="px-8 py-5 text-right">

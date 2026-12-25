@@ -142,6 +142,30 @@ export function registerQueries(app: Express) {
         });
         res.json(result);return;
       }
+      if(kind==='oab'){
+        const {state}=req.body;
+        const valid=(x:unknown)=>typeof x==='string' && states.includes(x.toLowerCase()==='df'?'dft':x.toLowerCase()) && /^[A-Z]{2}$/.test(x);
+        const date=(x:any)=>typeof x==='string' && /^\d{4}-\d\d-\d\d$/.test(x) && Number.isFinite(Date.parse(x)) && new Date(x).toISOString().startsWith(x);
+        if(!valid(uf)||!valid(state)||!Number(value)||value.length>9||!date(from)||!date(to)||from>to||
+          Date.parse(to)-Date.parse(from)>30*86400000||!Number.isInteger(page)||page<1||page>100)
+          throw new Failure(400,'Confira a inscrição, o tribunal e o período.');
+        const tj=state==='DF'?'TJDFT':'TJ'+state;
+        const params=new URLSearchParams({numeroOab:String(Number(value)),ufOab:uf,siglaTribunal:tj,
+          dataDisponibilizacaoInicio:from,dataDisponibilizacaoFim:to,pagina:String(page),itensPorPagina:'100'});
+        const data=await read('https://comunicaapi.pje.jus.br/api/v1/comunicacao?'+params);
+        if(!Array.isArray(data.items)||!Number.isSafeInteger(Number(data.count)))
+          throw new Failure(502,'Resposta incompleta do DJEN.');
+        const items=[];
+        for(const r of data.items){
+          const number=String(r.numero_processo||r.numeroprocessocommascara||'').replace(/\D/g,'');
+          const day=String(r.data_disponibilizacao||'').slice(0,10);
+          if(!r.ativo || r.siglaTribunal!==tj || !date(day)||day<from||day>to||number.length!==20) continue;
+          if(!r.destinatarioadvogados?.some(({advogado:a}:any)=>a?.uf_oab===uf &&
+            /^\d+$/.test(String(a.numero_oab)) && Number(a.numero_oab)===Number(value))) continue;
+          items.push({number,day,unit:r.nomeOrgao,subject:r.nomeClasse});
+        }
+        res.json({items,total:Number(data.count),received:data.items.length});return;
+      }
       if(kind==='djen'){
         const date=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s));
         if(!date(from)||!date(to)||from>to||Date.parse(to)-Date.parse(from)>30*86400000||!Number.isInteger(page)||page<1||page>100)

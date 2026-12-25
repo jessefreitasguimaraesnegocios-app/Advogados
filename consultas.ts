@@ -10,13 +10,67 @@ export function court(n: string) {
 }
 
 class Failure extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public retryAfter?: number) { super(message); }
 }
 async function read(url: string, options: RequestInit = {}) {
   const response = await fetch(url, {...options, signal: AbortSignal.timeout(75000)});
-  if (response.status===429) throw new Failure(429,'Limite da fonte atingido. Aguarde um minuto.');
+  if (response.status===429) {
+    const raw=response.headers.get('Retry-After')?.trim() || '';
+    const seconds=/^\d+$/.test(raw) ? Number(raw) : Math.ceil((Date.parse(raw)-Date.now())/1000);
+    const wait=Number.isSafeInteger(seconds) ? Math.max(1,seconds) : 60;
+    throw new Failure(429,'Limite da fonte atingido. Aguarde '+wait+' s.',wait);
+  }
   if (!response.ok) throw new Failure(502,'Fonte indisponível (HTTP '+response.status+'). Tente novamente.');
   return response.json();
+}
+
+// Per-instance only. Share exact lookups and retain successful matches briefly.
+const pending = new Map<string, Promise<any[]>>();
+const recent = new Map<string, {until:number, records:any[], bytes:number}>();
+let totalBytes = 0;
+let limitedUntil = 0;
+
+function limited() {
+  const seconds = Math.max(1, Math.ceil((limitedUntil-Date.now())/1000));
+  return new Failure(429, 'DataJud temporariamente limitado. Tente novamente em '+seconds+' s ou preencha o processo manualmente.', seconds);
+}
+
+async function lookup(value:string, fetchRecords:()=>Promise<any[]>) {
+  for (const [id,item] of recent) {
+    if (item.until<=Date.now()) {
+      recent.delete(id);
+      totalBytes-=item.bytes;
+    }
+  }
+  const hit=recent.get(value);
+  if(hit) return hit.records;
+  const running=pending.get(value);
+  if(running) return running;
+  if(Date.now()<limitedUntil) throw limited();
+  const task=(async()=>{
+    for(let attempt=0;;attempt++){
+      try {
+        const records=await fetchRecords();
+        if(records.length){
+          const bytes=Buffer.byteLength(JSON.stringify(records));
+          if(recent.size<100 && totalBytes+bytes<=4*1024*1024){
+            recent.set(value,{records,bytes,until:Date.now()+60000});
+            totalBytes+=bytes;
+          }
+        }
+        return records;
+      } catch(e) {
+        if(!(e instanceof Failure) || e.status!==429) throw e;
+        limitedUntil=Math.max(limitedUntil,Date.now()+(e.retryAfter ?? 60)*1000);
+        const delay=limitedUntil-Date.now();
+        if(attempt || delay>3000) throw limited();
+        await new Promise(resolve=>setTimeout(resolve,delay+100));
+        if(Date.now()<limitedUntil) throw limited();
+      }
+    }
+  })();
+  pending.set(value,task);
+  try {return await task;} finally {pending.delete(value);}
 }
 
 export function registerQueries(app: Express) {
@@ -75,15 +129,18 @@ export function registerQueries(app: Express) {
       if(kind==='processo' && value.length===20){
         const index=court(value);
         if(!index) throw new Failure(400,'Tribunal não suportado. Use numeração de TJ, TRF ou TRT.');
-        const key=process.env.DATAJUD_API_KEY || 'TXpyMllLSUJIOW84aDU4bldtY2M6ZnQxaTN0WkxRcENaanQzWU9aRGw2dw==';
-        const data=await read('https://api-publica.datajud.cnj.jus.br/api_publica_'+index+'/_search',{
-          method:'POST',headers:{Authorization:'APIKey '+key,'Content-Type':'application/json'},
-          body:JSON.stringify({query:{match:{numeroProcesso:value}},size:20})
+        const result=await lookup(value,async()=>{
+          const key=process.env.DATAJUD_API_KEY || 'TXpyMllLSUJIOW84aDU4bldtY2M6ZnQxaTN0WkxRcENaanQzWU9aRGw2dw==';
+          const data=await read('https://api-publica.datajud.cnj.jus.br/api_publica_'+index+'/_search',{
+            method:'POST',headers:{Authorization:'APIKey '+key,'Content-Type':'application/json'},
+            body:JSON.stringify({query:{match:{numeroProcesso:value}},size:20})
+          });
+          if(data.timed_out || data._shards?.failed) throw new Failure(502,'Consulta incompleta. Tente novamente.');
+          const records=data.hits.hits.map((h:any)=>h._source).filter((d:any)=>d.numeroProcesso===value);
+          for(const d of records) d.movimentos?.sort((a:any,b:any)=>String(b.dataHora).localeCompare(String(a.dataHora)));
+          return records;
         });
-        if(data.timed_out || data._shards?.failed) throw new Failure(502,'Consulta incompleta. Tente novamente.');
-        const records=data.hits.hits.map((h:any)=>h._source).filter((d:any)=>d.numeroProcesso===value);
-        for(const d of records) d.movimentos?.sort((a:any,b:any)=>String(b.dataHora).localeCompare(String(a.dataHora)));
-        res.json(records);return;
+        res.json(result);return;
       }
       if(kind==='djen'){
         const date=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s));
@@ -103,7 +160,10 @@ export function registerQueries(app: Express) {
       }
       throw new Failure(400,'Quantidade de dígitos inválida para esta consulta.');
     }catch(e){
-      if(e instanceof Failure) res.status(e.status).json({error:e.message});
+      if(e instanceof Failure) {
+        if(e.retryAfter) res.set('Retry-After',String(e.retryAfter));
+        res.status(e.status).json({error:e.message});
+      }
       else res.status(502).json({error:'Sem resposta válida da fonte. Tente novamente mais tarde.'});
     }
   });
